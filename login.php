@@ -2,38 +2,60 @@
 require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../includes/functions.php';
 
-$err = '';
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $emailOrUser = trim($_POST['email'] ?? '');
-    $password    = $_POST['password'] ?? '';
+$errors = [];
+$oldLogin = '';
 
-    $stmt = $pdo->prepare(
-        "SELECT * FROM users WHERE email = ? OR username = ? LIMIT 1"
-    );
-    $stmt->execute([$emailOrUser, $emailOrUser]);
-    $user = $stmt->fetch();
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    csrf_verify();
+    $oldLogin = trim((string)($_POST['login'] ?? ''));
+    $password = (string)($_POST['password'] ?? '');
+
+    // Look up by email OR username — one prepared statement, bound parameters.
+    $st = $pdo->prepare("SELECT user_id, username, email, password_hash, profile_photo FROM users WHERE email = ? OR username = ? LIMIT 1");
+    $st->execute([$oldLogin, $oldLogin]);
+    $user = $st->fetch();
 
     if ($user && password_verify($password, $user['password_hash'])) {
+        // New session id after login (prevents session fixation).
+        session_regenerate_id(true);
         $_SESSION['user'] = [
-            'user_id'  => $user['user_id'],
-            'username' => $user['username'],
-            'email'    => $user['email'],
+            'user_id'       => (int)$user['user_id'],
+            'username'      => $user['username'],
+            'email'         => $user['email'],
+            'profile_photo' => $user['profile_photo'],
         ];
-        header('Location: /connectsphere/index.php');
-        exit;
+        flash_set('success', 'Welcome back, ' . $user['username'] . '!');
+        redirect('index.php');
     }
-    $err = 'Invalid credentials.';
+    $errors[] = 'Invalid email/username or password.';
 }
-require_once __DIR__ . '/../includes/header.php';
+
+$pageTitle = 'Log in';
+$activeNav = 'login';
+require __DIR__ . '/../includes/header.php';
 ?>
-<div class="card">
-  <h2>Login</h2>
-  <?php if (!empty($_GET['registered'])): ?><div class="flash success">Account created — please log in.</div><?php endif; ?>
-  <?php if ($err): ?><div class="flash error"><?= h($err) ?></div><?php endif; ?>
-  <form method="post">
-    <label>Email or Username</label><input name="email" required>
-    <label>Password</label><input type="password" name="password" required>
-    <button class="btn" type="submit">Log in</button>
-  </form>
+<div class="auth-wrap">
+  <div class="card auth-card">
+    <div class="auth-brand"><span class="brand-mark"><?= icon('brand', 20) ?></span> ConnectSphere</div>
+    <h1>Log in</h1>
+    <?php if ($errors): ?>
+      <div class="form-errors"><ul>
+        <?php foreach ($errors as $e): ?><li><?= h($e) ?></li><?php endforeach; ?>
+      </ul></div>
+    <?php endif; ?>
+    <form method="post" action="<?= h(url('auth/login.php')) ?>" data-loading="1">
+      <?= csrf_field() ?>
+      <div class="field">
+        <label for="login">Email or username</label>
+        <input id="login" name="login" type="text" required value="<?= h($oldLogin) ?>" autocomplete="username">
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" required autocomplete="current-password">
+      </div>
+      <button class="btn btn-primary" type="submit">Log in</button>
+    </form>
+    <p class="hint" style="margin-top:12px">New here? <a href="<?= h(url('auth/register.php')) ?>">Create an account</a>.</p>
+  </div>
 </div>
-<?php require_once __DIR__ . '/../includes/footer.php'; ?>
+<?php require __DIR__ . '/../includes/footer.php'; ?>
